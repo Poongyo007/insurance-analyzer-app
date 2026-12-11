@@ -132,7 +132,27 @@ const REPORT_SYSTEM_PROMPT = `
 4. 연령·성별 맞춤: 피보험자의 연령, 성별, 운전 여부, 부양가족 여부에 맞춰 증권에 없는 필수 담보만 엄선해 추천하세요.
 `.trim();
 
-/** 분석 리포트 데이터를 개인식별정보 없는 AI 입력용 JSON 문자열로 압축 */
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function isTemporaryServerError(rawMsg: string): boolean {
+  const lower = rawMsg.toLowerCase();
+  return (
+    rawMsg.includes('503') ||
+    rawMsg.includes('500') ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded') ||
+    lower.includes('internal')
+  );
+}
+
+function getFallbackModelCandidates(primaryModel: string): string[] {
+  const defaults = ['gemini-3.5-flash-lite', 'gemini-3.5-flash'];
+  return defaults.filter((m) => m !== primaryModel);
+}
+
 function buildSanitizedPromptPayload(
   report: InsuranceAnalysisReport,
   policies: Policy[],
@@ -194,6 +214,37 @@ function buildSanitizedPromptPayload(
   return JSON.stringify(payload, null, 2);
 }
 
+async function requestReportOnce(
+  ai: GoogleGenAI,
+  model: string,
+  promptData: string
+): Promise<string> {
+  const response = await ai.models.generateContent({
+    model,
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            text: `아래 보험 보장분석 집계 데이터를 바탕으로 객관적이고 실전적인 종합 리포트를 작성해 주세요.\n\n${promptData}`
+          }
+        ]
+      }
+    ],
+    config: {
+      systemInstruction: REPORT_SYSTEM_PROMPT,
+      responseMimeType: 'application/json',
+      responseSchema: REPORT_RESPONSE_SCHEMA,
+      temperature: 0.25
+    }
+  });
+
+  if (!response.text) {
+    throw new Error('AI 응답이 비어 있습니다.');
+  }
+  return response.text;
+}
+
 export async function generateAiComprehensiveReport(
   report: InsuranceAnalysisReport,
   policies: Policy[],
@@ -204,58 +255,82 @@ export async function generateAiComprehensiveReport(
     throw new Error('Gemini API 키가 설정되지 않았습니다. 우측 상단 설정에서 키를 입력해 주세요.');
   }
 
-  const model = getSavedModel();
+  const primaryModel = getSavedModel();
   const ai = new GoogleGenAI({ apiKey });
   const promptData = buildSanitizedPromptPayload(report, policies, coverages);
 
+  const retryDelaysMs = [0, 1500, 3000];
   let responseText: string | undefined;
-  try {
-    const response = await ai.models.generateContent({
-      model,
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: `아래 보험 보장분석 집계 데이터를 바탕으로 객관적이고 실전적인 종합 리포트를 작성해 주세요.\n\n${promptData}`
-            }
-          ]
-        }
-      ],
-      config: {
-        systemInstruction: REPORT_SYSTEM_PROMPT,
-        responseMimeType: 'application/json',
-        responseSchema: REPORT_RESPONSE_SCHEMA,
-        temperature: 0.25
+  let actualModelUsed = primaryModel;
+  let lastErrorMsg = '';
+
+  // 1차: 선택한 기본 모델로 최대 3회 지수 백오프 재시도
+  for (let attempt = 0; attempt < retryDelaysMs.length; attempt++) {
+    if (retryDelaysMs[attempt] > 0) {
+      await sleep(retryDelaysMs[attempt]);
+    }
+
+    try {
+      responseText = await requestReportOnce(ai, primaryModel, promptData);
+      actualModelUsed = primaryModel;
+      break;
+    } catch (err: unknown) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      lastErrorMsg = rawMsg;
+
+      // 503/500 일시적 서버 혼잡이 아니면 즉시 중단
+      if (!isTemporaryServerError(rawMsg)) {
+        break;
       }
-    });
-    responseText = response.text;
-  } catch (err: unknown) {
-    const rawMsg = err instanceof Error ? err.message : String(err);
-    if (rawMsg.includes('404') || rawMsg.includes('NOT_FOUND')) {
-      throw new Error(
-        `선택한 모델(${model})을 사용할 수 없습니다. 설정에서 [실시간 모델 조회]로 최신 모델을 선택해 주세요.`
-      );
     }
-    if (rawMsg.includes('429') || rawMsg.includes('RESOURCE_EXHAUSTED')) {
-      throw new Error('API 호출 한도(429)에 도달했습니다. 잠시 후 다시 시도해 주세요.');
+  }
+
+  // 2차: 일시적 혼잡(503)이 지속될 경우 대체 모델로 1회 자동 폴백
+  if (!responseText && isTemporaryServerError(lastErrorMsg)) {
+    const fallbacks = getFallbackModelCandidates(primaryModel);
+    for (const fallbackModel of fallbacks) {
+      try {
+        await sleep(1000);
+        responseText = await requestReportOnce(ai, fallbackModel, promptData);
+        actualModelUsed = fallbackModel;
+        break;
+      } catch (err: unknown) {
+        lastErrorMsg = err instanceof Error ? err.message : String(err);
+      }
     }
-    throw new Error(`AI 종합 리포트 생성 오류: ${rawMsg}`);
   }
 
   if (!responseText) {
-    throw new Error('AI 응답이 비어 있습니다. 다시 시도해 주세요.');
+    if (lastErrorMsg.includes('404') || lastErrorMsg.includes('NOT_FOUND')) {
+      throw new Error(
+        `선택한 모델(${primaryModel})을 사용할 수 없습니다. 설정에서 [실시간 모델 조회]로 최신 모델을 선택해 주세요.`
+      );
+    }
+    if (lastErrorMsg.includes('429') || lastErrorMsg.includes('RESOURCE_EXHAUSTED')) {
+      throw new Error('API 분당 호출 한도(429)에 도달했습니다. 1분 정도 지난 뒤 다시 시도해 주세요.');
+    }
+    if (isTemporaryServerError(lastErrorMsg)) {
+      throw new Error(
+        '현재 Google AI 서버에 요청이 일시적으로 몰려 있습니다(503). 3회 자동 재시도 및 대체 모델 전환에도 지연이 지속되니 10~30초 후 다시 눌러주세요.'
+      );
+    }
+    throw new Error(`AI 종합 리포트 생성 오류: ${lastErrorMsg}`);
   }
 
-  const parsed = JSON.parse(responseText) as Omit<
-    AiComprehensiveReport,
-    'generatedAt' | 'modelUsed'
-  >;
+  let parsed: Omit<AiComprehensiveReport, 'generatedAt' | 'modelUsed'>;
+  try {
+    parsed = JSON.parse(responseText) as Omit<
+      AiComprehensiveReport,
+      'generatedAt' | 'modelUsed'
+    >;
+  } catch {
+    throw new Error('AI 응답 형식을 해석하지 못했습니다. 다시 한 번 생성 버튼을 눌러주세요.');
+  }
 
   const finalReport: AiComprehensiveReport = {
     ...parsed,
     generatedAt: new Date().toISOString(),
-    modelUsed: model
+    modelUsed: actualModelUsed
   };
 
   if (report.profile.id) {
