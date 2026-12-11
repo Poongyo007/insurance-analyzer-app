@@ -87,7 +87,7 @@ const SYSTEM_PROMPT = `
    - cancer_similar: 유사암·소액암(갑상선, 기타피부, 제자리암, 경계성종양) 진단비
    - cancer_treatment: 항암방사선, 항암약물, 표적항암, 암주요치료비
    - brain_vascular: 뇌혈관질환, 뇌졸중, 뇌출혈 진단비 모두 여기로 매핑하되 scopeTier로 등급 구분
-   - heart_ischemic: 허혈성심장질환, 급성심근경색, 심혈관 진단비 모두 여기로 매핑하되 scopeTier로 구분
+   - heart_ischemic: 허혈성심장질환, 급성심근경색, 심혈관 진단비 모두 여기로 매핑하되 scopeTier로 등급 구분
    - surgery_disease / surgery_injury: 질병수술비(1~5종 포함) / 상해수술비(1~5종 포함)
    - disability_disease / disability_injury: 질병후유장해 / 상해후유장해
    - death_disease / death_injury: 질병사망 / 상해사망 (일반사망·종신사망은 death_disease로 분류)
@@ -107,6 +107,31 @@ const SYSTEM_PROMPT = `
    - 이미 현재 시점보다 납입 종료일이 지났다면 status="paid_up"으로 표기.
 5. 누락 금지: 특약표의 핵심 담보를 빠짐없이 추출하고, 증권에 없는 가짜 특약을 지어내지 마세요.
 `.trim();
+
+type ContentPart =
+  | { text: string }
+  | { inlineData: { mimeType: string; data: string } };
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function isTemporaryServerError(rawMsg: string): boolean {
+  const lower = rawMsg.toLowerCase();
+  return (
+    rawMsg.includes('503') ||
+    rawMsg.includes('500') ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded') ||
+    lower.includes('internal')
+  );
+}
+
+function getFallbackModelCandidates(primaryModel: string): string[] {
+  const defaults = ['gemini-3.5-flash-lite', 'gemini-3.5-flash'];
+  return defaults.filter((m) => m !== primaryModel);
+}
 
 function sanitizeParsedData(
   raw: ParsedInsuranceResult,
@@ -151,6 +176,28 @@ function sanitizeParsedData(
   return { policy, coverages };
 }
 
+async function requestParseOnce(
+  ai: GoogleGenAI,
+  model: string,
+  contentParts: ContentPart[]
+): Promise<string> {
+  const response = await ai.models.generateContent({
+    model,
+    contents: [{ role: 'user', parts: contentParts }],
+    config: {
+      systemInstruction: SYSTEM_PROMPT,
+      responseMimeType: 'application/json',
+      responseSchema: INSURANCE_RESPONSE_SCHEMA,
+      temperature: 0.1
+    }
+  });
+
+  if (!response.text) {
+    throw new Error('AI 응답이 비어 있습니다.');
+  }
+  return response.text;
+}
+
 export async function analyzeInsuranceDocument(
   doc: ProcessedDocument,
   onProgress?: (msg: string) => void
@@ -160,19 +207,15 @@ export async function analyzeInsuranceDocument(
     throw new Error('Gemini API 키가 설정되지 않았습니다. 우측 상단 설정에서 키를 먼저 입력해 주세요.');
   }
 
-  const model = getSavedModel();
+  const primaryModel = getSavedModel();
   const ai = new GoogleGenAI({ apiKey });
-
-  onProgress?.(`AI(${model})가 ${doc.parts.length}쪽 증권 데이터를 분석 중...`);
 
   const combinedTextHints = doc.parts
     .filter((p) => p.extractedText.length > 0)
     .map((p) => `--- [Page ${p.pageNumber} 추출 텍스트 참고] ---\n${p.extractedText.slice(0, 2500)}`)
     .join('\n\n');
 
-  const contentParts: Array<
-    { text: string } | { inlineData: { mimeType: string; data: string } }
-  > = [
+  const contentParts: ContentPart[] = [
     {
       text: `파일명: ${doc.fileName} (전체 ${doc.totalPages}쪽 중 핵심 ${doc.selectedPages.join(', ')}쪽 추출). 아래 증권 이미지와 텍스트를 대조하여 빠짐없이 정확히 파싱하세요.`
     }
@@ -191,36 +234,72 @@ export async function analyzeInsuranceDocument(
     contentParts.push({ text: combinedTextHints });
   }
 
+  const retryDelaysMs = [0, 1500, 3000];
   let responseText: string | undefined;
-  try {
-    const response = await ai.models.generateContent({
-      model,
-      contents: [{ role: 'user', parts: contentParts }],
-      config: {
-        systemInstruction: SYSTEM_PROMPT,
-        responseMimeType: 'application/json',
-        responseSchema: INSURANCE_RESPONSE_SCHEMA,
-        temperature: 0.1
+  let lastErrorMsg = '';
+
+  // 1차: 선택한 기본 모델로 최대 3회 지수 백오프 자동 재시도
+  for (let attempt = 0; attempt < retryDelaysMs.length; attempt++) {
+    const delay = retryDelaysMs[attempt];
+    if (delay > 0) {
+      onProgress?.(
+        `서버 혼잡(503) 감지 — ${(delay / 1000).toFixed(1)}초 후 자동 재시도 (${attempt + 1}/${retryDelaysMs.length})...`
+      );
+      await sleep(delay);
+    }
+
+    onProgress?.(
+      attempt === 0
+        ? `AI(${primaryModel})가 ${doc.parts.length}쪽 증권 데이터를 분석 중...`
+        : `AI(${primaryModel}) 재시도 분석 중 (${attempt + 1}/${retryDelaysMs.length})...`
+    );
+
+    try {
+      responseText = await requestParseOnce(ai, primaryModel, contentParts);
+      break;
+    } catch (err: unknown) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      lastErrorMsg = rawMsg;
+
+      // 503/500 일시적 서버 혼잡이 아니면 즉시 중단
+      if (!isTemporaryServerError(rawMsg)) {
+        break;
       }
-    });
-    responseText = response.text;
-  } catch (err: unknown) {
-    const rawMsg = err instanceof Error ? err.message : String(err);
-    if (rawMsg.includes('404') || rawMsg.includes('NOT_FOUND')) {
-      throw new Error(
-        `선택한 모델(${model})을 사용할 수 없습니다. 설정(톱니바퀴)에서 [실시간 모델 조회]를 눌러 최신 모델(예: gemini-3.5-flash-lite)로 변경해 주세요.`
-      );
     }
-    if (rawMsg.includes('429') || rawMsg.includes('RESOURCE_EXHAUSTED')) {
-      throw new Error(
-        `API 분당 호출 한도(429)에 도달했습니다. 잠시 후 실패한 파일만 재시도해 주세요.`
-      );
+  }
+
+  // 2차: 일시적 혼잡(503) 지속 시 대체 모델로 자동 폴백
+  if (!responseText && isTemporaryServerError(lastErrorMsg)) {
+    const fallbacks = getFallbackModelCandidates(primaryModel);
+    for (const fallbackModel of fallbacks) {
+      try {
+        onProgress?.(`기본 모델 혼잡 지속 — 대체 모델(${fallbackModel})로 자동 전환 중...`);
+        await sleep(1000);
+        responseText = await requestParseOnce(ai, fallbackModel, contentParts);
+        break;
+      } catch (err: unknown) {
+        lastErrorMsg = err instanceof Error ? err.message : String(err);
+      }
     }
-    throw new Error(`AI 분석 오류: ${rawMsg}`);
   }
 
   if (!responseText) {
-    throw new Error('AI 응답이 비어 있습니다. 잠시 후 다시 시도해 주세요.');
+    if (lastErrorMsg.includes('404') || lastErrorMsg.includes('NOT_FOUND')) {
+      throw new Error(
+        `선택한 모델(${primaryModel})을 사용할 수 없습니다. 설정(톱니바퀴)에서 [실시간 모델 조회]를 눌러 최신 모델(예: gemini-3.5-flash-lite)로 변경해 주세요.`
+      );
+    }
+    if (lastErrorMsg.includes('429') || lastErrorMsg.includes('RESOURCE_EXHAUSTED')) {
+      throw new Error(
+        'API 분당 호출 한도(429)에 도달했습니다. 1분 정도 지난 뒤 실패한 파일만 재시도해 주세요.'
+      );
+    }
+    if (isTemporaryServerError(lastErrorMsg)) {
+      throw new Error(
+        '현재 Google AI 서버에 요청이 일시적으로 몰려 있습니다(503). 3회 자동 재시도 및 대체 모델 전환에도 지연이 지속되니 잠시 후 [재시도] 버튼을 눌러주세요.'
+      );
+    }
+    throw new Error(`AI 분석 오류: ${lastErrorMsg}`);
   }
 
   let parsed: ParsedInsuranceResult;
