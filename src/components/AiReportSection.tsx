@@ -24,6 +24,8 @@ interface AiReportSectionProps {
   report: InsuranceAnalysisReport;
   policies: Policy[];
   coverages: CoverageItem[];
+  highlightRecommendations?: boolean;
+  onReportGenerated?: () => void;
   onOpenSettings: () => void;
 }
 
@@ -45,6 +47,8 @@ export function AiReportSection({
   report,
   policies,
   coverages,
+  highlightRecommendations = false,
+  onReportGenerated,
   onOpenSettings
 }: AiReportSectionProps) {
   const [aiReport, setAiReport] = useState<AiComprehensiveReport | null>(null);
@@ -55,7 +59,6 @@ export function AiReportSection({
   const profileId = report.profile.id;
   const hasApiKey = Boolean(getSavedApiKey());
 
-  // 프로필 전환 시 해당 프로필의 캐시된 리포트 자동 복원
   useEffect(() => {
     setErrorMsg('');
     if (profileId) {
@@ -80,6 +83,7 @@ export function AiReportSection({
     try {
       const result = await generateAiComprehensiveReport(report, policies, coverages);
       setAiReport(result);
+      onReportGenerated?.();
     } catch (err: unknown) {
       setErrorMsg(
         err instanceof Error ? err.message : '리포트 생성 중 오류가 발생했습니다.'
@@ -145,7 +149,7 @@ export function AiReportSection({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           {aiReport && (
             <button
               type="button"
@@ -181,7 +185,6 @@ export function AiReportSection({
         </div>
       </div>
 
-      {/* API 키 미설정 안내 또는 오류 */}
       {!hasApiKey && (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-gold-100/70 p-4 text-xs text-stone-800">
           <span>AI 종합 리포트를 생성하려면 설정에서 Gemini API 키를 먼저 등록해야 합니다.</span>
@@ -202,16 +205,22 @@ export function AiReportSection({
         </div>
       )}
 
-      {/* 리포트 본문 */}
       {!aiReport ? (
-        <div className="rounded-2xl border border-dashed border-stone-300 bg-surface p-10 text-center">
+        <div
+          id="section-ai-recommendations"
+          className={`scroll-mt-24 rounded-2xl border border-dashed bg-surface p-10 text-center transition-all duration-500 ${
+            highlightRecommendations
+              ? 'border-brand-700 ring-2 ring-brand-700/40 ring-offset-2'
+              : 'border-stone-300'
+          }`}
+        >
           <Sparkles className="mx-auto h-10 w-10 text-gold-500/80" />
           <h3 className="mt-3 text-base font-bold text-stone-900">
             아직 생성된 AI 종합 리포트가 없습니다
           </h3>
           <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-stone-500">
             상단의 <strong>AI 종합 리포트 생성</strong> 버튼을 누르면 중복 담보 정리,
-            좁은 범위 진단비 보완, 연령·성별 맞춤 추가 담보, 월 보험료 절감 전략까지 한 번에 정리해 드립니다.
+            좁은 범위 진단비 보완, 증권에 없는 맞춤 추천 담보, 월 보험료 절감 전략까지 한 번에 정리해 드립니다.
           </p>
         </div>
       ) : (
@@ -317,9 +326,16 @@ export function AiReportSection({
             </div>
           </div>
 
-          {/* 4. 연령·성별 맞춤 추가 검토 추천 담보 + 납입 전략 */}
+          {/* 4. 증권에 없는 맞춤 추천 담보(상단 5번 카드 클릭 이동 지점) + 납입 전략 */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <div className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-xs">
+            <div
+              id="section-ai-recommendations"
+              className={`scroll-mt-24 rounded-2xl border bg-surface p-5 shadow-xs transition-all duration-500 ${
+                highlightRecommendations
+                  ? 'border-brand-700 ring-2 ring-brand-700/50 ring-offset-2'
+                  : 'border-border-subtle'
+              }`}
+            >
               <div className="mb-3 flex items-center gap-2 text-base font-bold text-stone-900">
                 <PlusCircle className="h-4 w-4 text-brand-700" />
                 <span>증권에 없는 맞춤 추천 담보</span>

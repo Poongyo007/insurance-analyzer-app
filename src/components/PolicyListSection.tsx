@@ -27,6 +27,7 @@ interface PolicyListSectionProps {
   report: InsuranceAnalysisReport;
   policies: Policy[];
   coverages: CoverageItem[];
+  highlightAlerts?: boolean;
   onDeletePolicy: (policyId: number) => Promise<void>;
   onUpdatePolicy: (policy: Policy) => Promise<void>;
   onUpdateCoverage: (coverage: CoverageItem) => Promise<void>;
@@ -36,13 +37,13 @@ export function PolicyListSection({
   report,
   policies,
   coverages,
+  highlightAlerts = false,
   onDeletePolicy,
   onUpdatePolicy,
   onUpdateCoverage
 }: PolicyListSectionProps) {
   const [expandedPolicyId, setExpandedPolicyId] = useState<number | null>(null);
 
-  // 증권 메타정보(월 보험료·납입종료일) 수동 수정 상태
   const [editingPolicyId, setEditingPolicyId] = useState<number | null>(null);
   const [policyForm, setPolicyForm] = useState<{
     monthlyPremium: string;
@@ -50,7 +51,6 @@ export function PolicyListSection({
     maturityDescription: string;
   }>({ monthlyPremium: '', paymentEndDate: '', maturityDescription: '' });
 
-  // 개별 특약 수동 수정 상태
   const [editingCovId, setEditingCovId] = useState<number | null>(null);
   const [covForm, setCovForm] = useState<{
     originalName: string;
@@ -114,8 +114,15 @@ export function PolicyListSection({
 
   return (
     <section className="space-y-6">
-      {/* 1. 연령·성별 맞춤 누락 추천 및 리스크 진단 알림 */}
-      <div className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-xs">
+      {/* 1. 연령·성별 맞춤 누락 추천 및 리스크 진단 알림 (상단 알림 카드 클릭 이동 지점) */}
+      <div
+        id="section-alerts-report"
+        className={`scroll-mt-24 rounded-2xl border bg-surface p-5 shadow-xs transition-all duration-500 ${
+          highlightAlerts
+            ? 'border-gap-short ring-2 ring-gap-short/50 ring-offset-2'
+            : 'border-border-subtle'
+        }`}
+      >
         <div className="mb-4 flex items-center gap-2">
           <Sparkles className="h-5 w-5 text-gold-600" />
           <div>
@@ -188,7 +195,6 @@ export function PolicyListSection({
                 key={pid}
                 className="overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-xs"
               >
-                {/* 증권 헤더 */}
                 <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -263,7 +269,6 @@ export function PolicyListSection({
                   </div>
                 </div>
 
-                {/* 증권 기본 정보 인라인 수정 폼 */}
                 {isEditingPolicy && (
                   <div className="border-t border-border-subtle bg-brand-50/50 p-4 text-xs">
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -325,7 +330,6 @@ export function PolicyListSection({
                   </div>
                 )}
 
-                {/* 하위 특약 전체 리스트 */}
                 {isExpanded && (
                   <div className="border-t border-border-subtle bg-canvas p-4">
                     <div className="space-y-2">
@@ -447,7 +451,7 @@ export function PolicyListSection({
                               )}
                             </div>
 
-                            <div className="flex items-center justify-end gap-3 shrink-0">
+                            <div className="flex shrink-0 items-center justify-end gap-3">
                               <strong className="text-sm text-brand-900">
                                 {formatManWon(cov.amount)}
                               </strong>

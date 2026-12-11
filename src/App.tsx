@@ -24,10 +24,12 @@ import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { UploadPolicyModal } from './components/UploadPolicyModal';
 import { db, deletePolicyWithCoverages } from './db/database';
+import { getCachedAiReport } from './services/aiReportGenerator';
 import type { CanonicalCategory, CoverageItem, Policy, Profile } from './types/insurance';
 import { buildInsuranceAnalysis, getHouseholdLabel } from './utils/analyzer';
 
 type ActiveTab = 'gap' | 'timeline' | 'policies' | 'claim' | 'household' | 'report';
+type JumpTarget = 'alerts' | 'recommendations' | null;
 
 export default function App() {
   const profiles = useLiveQuery(() => db.profiles.orderBy('id').toArray(), []);
@@ -37,6 +39,11 @@ export default function App() {
   const [selectedProfileId, setSelectedProfileId] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('gap');
   const [renewalInflationPercent, setRenewalInflationPercent] = useState<number>(0);
+
+  // 상단 카드 클릭 시 이동·강조 상태 및 AI 리포트 갱신 트리거
+  const [pendingJump, setPendingJump] = useState<JumpTarget>(null);
+  const [highlightedTarget, setHighlightedTarget] = useState<JumpTarget>(null);
+  const [aiReportRevision, setAiReportRevision] = useState<number>(0);
 
   const [showUploadModal, setShowUploadModal] = useState<boolean>(false);
   const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
@@ -56,6 +63,33 @@ export default function App() {
       setSelectedProfileId(profiles[0].id);
     }
   }, [profiles, selectedProfileId]);
+
+  // 탭 전환 직후 해당 섹션으로 부드러운 스크롤 + 2.2초 하이라이트 실행
+  useEffect(() => {
+    if (!pendingJump) return;
+
+    const elementId =
+      pendingJump === 'alerts'
+        ? 'section-alerts-report'
+        : 'section-ai-recommendations';
+
+    const frameId = window.requestAnimationFrame(() => {
+      const el = document.getElementById(elementId);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      setHighlightedTarget(pendingJump);
+      setPendingJump(null);
+    });
+
+    return () => window.cancelAnimationFrame(frameId);
+  }, [activeTab, pendingJump]);
+
+  useEffect(() => {
+    if (!highlightedTarget) return;
+    const timer = window.setTimeout(() => setHighlightedTarget(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [highlightedTarget]);
 
   const currentProfile = useMemo(
     () => profiles?.find((p) => p.id === selectedProfileId) ?? null,
@@ -86,6 +120,23 @@ export default function App() {
       renewalInflationPercent
     );
   }, [currentProfile, policies, coverages, renewalInflationPercent]);
+
+  // 상단 5번 카드용 캐시된 AI 추천 담보 조회
+  const cachedAiRecommendations = useMemo(() => {
+    if (!currentProfile?.id) return null;
+    const cached = getCachedAiReport(currentProfile.id);
+    return cached ? cached.recommendedAdditions : null;
+  }, [currentProfile?.id, aiReportRevision]);
+
+  const handleJumpToAlerts = () => {
+    setActiveTab('policies');
+    setPendingJump('alerts');
+  };
+
+  const handleJumpToRecommendations = () => {
+    setActiveTab('report');
+    setPendingJump('recommendations');
+  };
 
   const handleUpdateTarget = async (category: CanonicalCategory, newAmount: number) => {
     if (!currentProfile?.id) return;
@@ -289,8 +340,13 @@ export default function App() {
                   </div>
                 )}
 
-                {/* 상단 KPI 요약 카드 */}
-                <OverviewCards report={analysisReport} />
+                {/* 상단 KPI 5개 요약 카드 */}
+                <OverviewCards
+                  report={analysisReport}
+                  aiRecommendations={cachedAiRecommendations}
+                  onClickAlerts={handleJumpToAlerts}
+                  onClickRecommendations={handleJumpToRecommendations}
+                />
 
                 {/* 6개 독립 탭 네비게이션 */}
                 <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle pb-3">
@@ -341,6 +397,7 @@ export default function App() {
                     report={analysisReport}
                     policies={policies}
                     coverages={coverages}
+                    highlightAlerts={highlightedTarget === 'alerts'}
                     onDeletePolicy={handleDeletePolicy}
                     onUpdatePolicy={handleUpdatePolicy}
                     onUpdateCoverage={handleUpdateCoverage}
@@ -372,6 +429,8 @@ export default function App() {
                     report={analysisReport}
                     policies={policies}
                     coverages={coverages}
+                    highlightRecommendations={highlightedTarget === 'recommendations'}
+                    onReportGenerated={() => setAiReportRevision((prev) => prev + 1)}
                     onOpenSettings={() => setShowSettingsModal(true)}
                   />
                 )}
@@ -414,7 +473,6 @@ export default function App() {
         )}
       </div>
 
-      {/* 5번 기능: 상담 방어용 A4 인쇄 전용 뷰 (화면 미표시, 인쇄/PDF 저장 시 자동 출력) */}
       {analysisReport && (
         <PrintReportView report={analysisReport} policies={policies} />
       )}
