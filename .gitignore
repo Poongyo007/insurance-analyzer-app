@@ -1,0 +1,16 @@
+node_modules/
+dist/
+dist-ssr/
+android/
+*.local
+.env
+.env.*
+!.env.example
+*.pdf
+*.PDF
+*backup*.json
+samples/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
