@@ -16,6 +16,12 @@ import {
   Upload,
   X
 } from 'lucide-react';
+import {
+  APP_CREATOR,
+  APP_LAST_UPDATED,
+  APP_NAME,
+  APP_VERSION
+} from '../constants/appInfo';
 import { db, exportAllData, importAllData } from '../db/database';
 import {
   FALLBACK_MODEL_OPTIONS,
@@ -98,7 +104,6 @@ export function SettingsModal({ onClose, onDataImported }: SettingsModalProps) {
     return { data, fileName, blob };
   };
 
-  /** 1. JSON 파일 로컬 저장 (다운로드 폴더) */
   const handleExportJson = async () => {
     const { data, fileName, blob } = await buildBackupBlob();
     const url = URL.createObjectURL(blob);
@@ -112,7 +117,6 @@ export function SettingsModal({ onClose, onDataImported }: SettingsModalProps) {
     );
   };
 
-  /** 2. 모바일/브라우저 공유 시트(카톡·구글 드라이브·이메일)로 JSON 바로 전송 */
   const handleShareJson = async () => {
     const { data, fileName, blob } = await buildBackupBlob();
     const file = new File([blob], fileName, { type: 'application/json' });
@@ -135,14 +139,12 @@ export function SettingsModal({ onClose, onDataImported }: SettingsModalProps) {
       }
     }
 
-    // PC 브라우저 등 파일 공유 미지원 시 자동 다운로드 대체
     await handleExportJson();
     setBackupMessage(
       '현재 브라우저는 직접 파일 공유를 지원하지 않아 다운로드 폴더에 자동 저장했습니다. 저장된 JSON을 구글 드라이브나 카톡으로 옮겨 주세요.'
     );
   };
 
-  /** 3. JSON 파일 불러오기 (복원) */
   const handleImportJson = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -165,7 +167,6 @@ export function SettingsModal({ onClose, onDataImported }: SettingsModalProps) {
     }
   };
 
-  /** 4. 전체 로컬 데이터 초기화 */
   const handleResetAllData = async () => {
     const ok = window.confirm(
       '저장된 모든 가족 프로필, 보험 증권, 특약 데이터를 영구 삭제할까요?\n(API 키 설정은 유지됩니다. 실행 전 JSON 백업을 권장합니다.)'
@@ -226,7 +227,6 @@ export function SettingsModal({ onClose, onDataImported }: SettingsModalProps) {
               </div>
             </div>
 
-            {/* API 키 발급 3단계 안내 박스 */}
             {showGuide && (
               <div className="rounded-xl border border-brand-100 bg-brand-50/60 p-3.5 text-xs text-stone-700">
                 <p className="font-bold text-brand-900">무료 Gemini API 키 발급 방법 (1분 소요)</p>
@@ -244,7 +244,6 @@ export function SettingsModal({ onClose, onDataImported }: SettingsModalProps) {
               </div>
             )}
 
-            {/* API 키 입력창 */}
             <div className="relative">
               <input
                 type={showKey ? 'text' : 'password'}
@@ -262,7 +261,6 @@ export function SettingsModal({ onClose, onDataImported }: SettingsModalProps) {
               </button>
             </div>
 
-            {/* 실시간 모델 목록 조회 & 선택 */}
             <div className="space-y-2 rounded-xl bg-canvas p-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-stone-700">AI 분석 모델 선택</span>
@@ -396,6 +394,15 @@ export function SettingsModal({ onClose, onDataImported }: SettingsModalProps) {
                 {backupMessage}
               </p>
             )}
+          </div>
+
+          {/* 3. 앱 버전 및 제작자 정보 */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-4 text-[11px] text-stone-500">
+            <span>
+              {APP_NAME} <strong className="text-brand-700">{APP_VERSION}</strong> · 업데이트{' '}
+              {APP_LAST_UPDATED}
+            </span>
+            <span className="font-semibold text-stone-600">{APP_CREATOR}</span>
           </div>
         </div>
       </div>

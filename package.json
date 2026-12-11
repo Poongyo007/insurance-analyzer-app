@@ -6,7 +6,11 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "ver:minor": "node scripts/bump-version.mjs minor",
+    "ver:major": "node scripts/bump-version.mjs major",
+    "release:minor": "npm run ver:minor && npm run build",
+    "release:major": "npm run ver:major && npm run build"
   },
   "dependencies": {
     "@capacitor/android": "^9.1.1",

@@ -35,10 +35,10 @@ export type RecommendationPriority = 'essential' | 'recommended' | 'optional';
 export type HealthRiskTag =
   | 'hypertension' // 혈압 주의
   | 'diabetes'     // 공복혈당·당화혈색소 주의
-  | 'dyslipidemia' // 콜레스테롤·중성지방 주의
-  | 'liver'        // 간기능(AST/ALT/γ-GTP) 주의
+  | 'dyslipidemia' // 콜레스테롤·중성지방·심혈관 주의
+  | 'liver'        // 간기능(AST/ALT/γ-GTP)·간염 주의
   | 'kidney'       // 신장기능(크레아티닌/eGFR) 주의
-  | 'obesity';     // 체질량지수(BMI) 주의
+  | 'obesity';     // 체질량지수(BMI)·갑상선 추적관찰
 
 export interface LinkedHealthFinding {
   tag: HealthRiskTag;
@@ -63,12 +63,10 @@ export interface Profile {
   householdName?: string;
   birthYear: number;
   gender: Gender;
-  monthlyIncome?: number; // 월 소득 (원) - 적정 보험료 5~10% 계산용
+  monthlyIncome?: number;
   isDriver: boolean;
   hasDependents: boolean;
-  /** 사용자가 직접 수정한 항목별 권장 기준금액 (원) */
   customTargets?: Partial<Record<CanonicalCategory, number>>;
-  /** 건강검진 앱 JSON 연동 위험 지표 */
   healthLink?: LinkedHealthCheckup;
   createdAt: string;
   updatedAt: string;
@@ -119,8 +117,8 @@ export interface CategoryBenchmark {
   group: '실손' | '3대 진단비' | '수술·치료' | '장해·사망' | '배상·운전' | '노후·기타';
   label: string;
   defaultTargetAmount: number;
-  baseTargetAmount?: number;     // 건강검진 상향 전 기본 권장액 (취소선 비교 표시용)
-  healthBoostAmount?: number;    // 건강검진 연동으로 추가 상향된 금액 (원)
+  baseTargetAmount?: number;
+  healthBoostAmount?: number;
   isProportional: boolean;
   hasScopeTier: boolean;
   broadScopeDesc: string;
@@ -131,6 +129,7 @@ export interface CategoryBenchmark {
 
 /** JSON 전체 백업 구조 */
 export interface AppBackupData {
+  appVersion?: string;
   version: number;
   exportedAt: string;
   profiles: Profile[];

@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import { APP_VERSION } from '../constants/appInfo';
 import type { Profile, Policy, CoverageItem, AppBackupData } from '../types/insurance';
 
 export class InsuranceDatabase extends Dexie {
@@ -45,6 +46,7 @@ export async function exportAllData(): Promise<AppBackupData> {
   ]);
 
   return {
+    appVersion: APP_VERSION,
     version: 1,
     exportedAt: new Date().toISOString(),
     profiles,

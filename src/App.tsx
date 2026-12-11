@@ -23,6 +23,12 @@ import { PrintReportView } from './components/PrintReportView';
 import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { UploadPolicyModal } from './components/UploadPolicyModal';
+import {
+  APP_CREATOR,
+  APP_LAST_UPDATED,
+  APP_NAME,
+  APP_VERSION
+} from './constants/appInfo';
 import { db, deletePolicyWithCoverages } from './db/database';
 import { getCachedAiReport } from './services/aiReportGenerator';
 import type { CanonicalCategory, CoverageItem, Policy, Profile } from './types/insurance';
@@ -40,7 +46,6 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('gap');
   const [renewalInflationPercent, setRenewalInflationPercent] = useState<number>(0);
 
-  // 상단 카드 클릭 시 이동·강조 상태 및 AI 리포트 갱신 트리거
   const [pendingJump, setPendingJump] = useState<JumpTarget>(null);
   const [highlightedTarget, setHighlightedTarget] = useState<JumpTarget>(null);
   const [aiReportRevision, setAiReportRevision] = useState<number>(0);
@@ -64,7 +69,6 @@ export default function App() {
     }
   }, [profiles, selectedProfileId]);
 
-  // 탭 전환 직후 해당 섹션으로 부드러운 스크롤 + 2.2초 하이라이트 실행
   useEffect(() => {
     if (!pendingJump) return;
 
@@ -121,7 +125,6 @@ export default function App() {
     );
   }, [currentProfile, policies, coverages, renewalInflationPercent]);
 
-  // 상단 5번 카드용 캐시된 AI 추천 담보 조회
   const cachedAiRecommendations = useMemo(() => {
     if (!currentProfile?.id) return null;
     const cached = getCachedAiReport(currentProfile.id);
@@ -179,7 +182,7 @@ export default function App() {
 
   return (
     <>
-      <div className="no-print min-h-screen bg-canvas pb-14 text-stone-900">
+      <div className="no-print flex min-h-screen flex-col bg-canvas text-stone-900">
         {/* 상단 딥 인디고 네비게이션 바 */}
         <header className="sticky top-0 z-30 border-b border-brand-950/20 bg-brand-900 text-white shadow-sm">
           <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
@@ -188,9 +191,14 @@ export default function App() {
                 <Shield className="h-5 w-5" />
               </div>
               <div>
-                <h1 className="text-base font-extrabold tracking-tight sm:text-lg">
-                  AI 보험 보장분석기
-                </h1>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-base font-extrabold tracking-tight sm:text-lg">
+                    {APP_NAME}
+                  </h1>
+                  <span className="rounded-md bg-brand-950/70 px-1.5 py-0.5 text-[10px] font-bold text-gold-100">
+                    {APP_VERSION}
+                  </span>
+                </div>
                 <p className="hidden text-[11px] text-brand-100/80 sm:block">
                   증권 PDF 기반 과부족 진단 & 납입 만기 관리
                 </p>
@@ -272,7 +280,7 @@ export default function App() {
         </header>
 
         {/* 메인 콘텐츠 컨테이너 */}
-        <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6">
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-6 pb-10 sm:px-6">
           {!profiles || !allPolicies || !allCoverages ? (
             <div className="py-20 text-center text-sm text-stone-500">
               로컬 데이터베이스 불러오는 중...
@@ -438,6 +446,19 @@ export default function App() {
             )
           )}
         </main>
+
+        {/* 전 화면 공통 하단 푸터 (버전 · 최신 업데이트 날짜 · Made by Jay) */}
+        <footer className="mt-auto border-t border-border-subtle bg-surface/70 py-5 text-center text-xs text-stone-500">
+          <div className="mx-auto flex max-w-7xl flex-col items-center justify-center gap-1 px-4 sm:flex-row sm:gap-2">
+            <span className="font-semibold text-stone-700">
+              {APP_NAME} <strong className="text-brand-700">{APP_VERSION}</strong>
+            </span>
+            <span className="hidden text-stone-300 sm:inline">|</span>
+            <span>최신 업데이트: {APP_LAST_UPDATED}</span>
+            <span className="hidden text-stone-300 sm:inline">|</span>
+            <span className="font-semibold text-stone-600">{APP_CREATOR}</span>
+          </div>
+        </footer>
 
         {showUploadModal && currentProfile?.id && (
           <UploadPolicyModal
